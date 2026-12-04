@@ -5,6 +5,7 @@ import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { EditorTabla } from './EditorTabla';
 import { demoContenido } from './demo';
 import type { Contenido } from './model';
+import { fakeDocuments } from '../test/documentClient';
 
 const db = vi.hoisted(() => ({ contenido: {} as unknown, writes: [] as Record<string, unknown>[], error: false, from: vi.fn() }));
 vi.mock('../lib/supabase', () => ({ sb: { from: db.from } }));
@@ -24,14 +25,14 @@ beforeEach(() => {
   db.contenido = demoContenido(); db.writes = []; db.error = false; guard = null;
   db.from.mockImplementation((table: string) => {
     expect(table).toBe('tablas_interactivas');
-    const query = { select: () => query, eq: () => query, single: async () => ({ data: { titulo: 'Revisión', estado: 'publicado', contenido: db.contenido }, error: null }) };
+    const query = { select: () => query, eq: () => query, single: async () => ({ data: { id: 'test', user_id: 'author', titulo: 'Revisión', estado: 'publicado', contenido: db.contenido }, error: null }) };
     return { ...query, update: (payload: Record<string, unknown>) => ({ eq: async (key: string, id: string) => { expect([key, id]).toEqual(['id', 'test']); db.writes.push(payload); return { error: db.error ? new Error('offline') : null }; } }) };
   });
   host = document.createElement('div'); document.body.append(host); root = createRoot(host);
 });
 afterEach(async () => { await act(async () => root.unmount()); host.remove(); vi.restoreAllMocks(); vi.unstubAllGlobals(); vi.useRealTimers(); });
 
-async function mount(canWrite = true, demo = false) { await act(async () => root.render(<EditorTabla id="test" demo={demo} canWrite={canWrite} registerGuard={registerGuard} />)); }
+async function mount(canWrite = true, demo = false) { await act(async () => root.render(<EditorTabla id="test" demo={demo} canWrite={canWrite} role={canWrite ? 'editor' : 'visualizador'} userId="author" registerGuard={registerGuard} />)); }
 function button(name: string) { const el = [...host.querySelectorAll('button')].find(b => b.textContent === name); if (!el) throw new Error(`Botón no encontrado: ${name}`); return el; }
 function cell(row = 0, col = 0) { const el = host.querySelectorAll('[role="row"][aria-rowindex]')[row + 1]?.querySelectorAll<HTMLDivElement>('[role="gridcell"]')[col]; if (!el) throw new Error(`Celda no encontrada: ${row}, ${col}`); return el; }
 async function click(el: HTMLElement) { await act(async () => { el.dispatchEvent(new MouseEvent('mousedown', { bubbles: true })); el.click(); }); }
@@ -105,6 +106,22 @@ test('un error de guardado impide abandonar la tabla hasta reintentar', async ()
   await act(async () => { expect(await guard!()).toBe(false); }); expect(host.textContent).toContain('No se pudo guardar');
   db.error = false; await act(async () => { expect(await guard!()).toBe(true); });
   expect(db.writes).toHaveLength(2); expect(host.textContent).toContain('Guardado');
+});
+
+test('renombrar en cabecera guarda primero cambios pendientes; futuras ediciones y deshacer conservan el título confirmado', async () => {
+  const data = { id: 'test', titulo: 'Revisión', estado: 'publicado', updated_at: null, user_id: 'author', contenido: db.contenido };
+  const fake = fakeDocuments([data]); db.from.mockImplementation(fake.client.from);
+  await mount(); await click(button('Añadir fila')); await click(button('Cambiar título'));
+  await input(host.querySelector<HTMLInputElement>('.inline-title input')!, 'Renombrada');
+  await act(async () => { host.querySelector('.inline-title form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); });
+  expect(fake.writes).toHaveLength(2);
+  expect(Object.keys(fake.writes[0].payload!).sort()).toEqual(['contenido', 'updated_at']);
+  expect(fake.writes[1].payload).toEqual({ titulo: 'Renombrada', updated_at: expect.any(String) });
+  expect(host.querySelector('h1')?.textContent).toBe('Renombrada');
+  await click(button('Añadir fila')); await click(button('Deshacer'));
+  await act(async () => { await vi.advanceTimersByTimeAsync(1200); });
+  expect(fake.rows[0].titulo).toBe('Renombrada');
+  expect(Object.keys(fake.writes[fake.writes.length - 1].payload!).sort()).toEqual(['contenido', 'updated_at']);
 });
 test('demo de 2000 filas usa la cuadrícula real virtualizada, sin consultar Supabase', async () => {
   window.history.replaceState(null, '', '/?demo&rows=2000#tabla-test'); db.from.mockClear();

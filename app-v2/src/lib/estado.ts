@@ -4,6 +4,9 @@ const ESTADOS = {
   borrador: { tono: 'mut', label: 'Borrador' },
   en_revision: { tono: 'warn', label: 'En revisión' },
   publicado: { tono: 'ok', label: 'Publicado' },
+  rechazado: { tono: 'warn', label: 'Rechazado' },
+  papelera: { tono: 'mut', label: 'Papelera' },
+  plantilla: { tono: 'mut', label: 'Plantilla' },
 } as const;
 
 export type Tono = 'mut' | 'warn' | 'ok';

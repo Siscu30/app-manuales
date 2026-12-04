@@ -23,7 +23,7 @@ beforeEach(() => {
   host = document.createElement('div'); document.body.append(host); root = createRoot(host);
 });
 afterEach(async () => { await act(async () => root.unmount()); host.remove(); vi.unstubAllGlobals(); });
-const mount = async () => { await act(async () => root.render(createElement(EditorManual, { id: 'demo', demo: true, canWrite: false, mode: 'light', onBack: () => undefined }))); };
+const mount = async () => { await act(async () => root.render(createElement(EditorManual, { id: 'demo', demo: true, canWrite: false, role: 'visualizador', userId: 'author', mode: 'light', onBack: () => undefined }))); };
 function button(label: string) { const button = Array.from(host.querySelectorAll('button')).find(b => b.textContent === label); if (!button) throw new Error(`Missing ${label}`); return button; }
 
 test.each(['HTML', 'PDF'])('Exportar %s uses the current document and works in read-only mode without DB writes', async label => {

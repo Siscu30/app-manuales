@@ -2,7 +2,8 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import { DataGrid, type Column as GridColumn, type RenderEditCellContentProps } from 'react-data-grid';
 import 'react-data-grid/lib/styles.css';
 import { sb } from '../lib/supabase';
-import { estadoInfo } from '../lib/estado';
+import { canManage, documentError, type DocumentRow } from '../lib/documentos';
+import { DocumentHeader } from '../components/DocumentHeader';
 import { addColumn, addRow, createColumn, editColumn, history, loadContenido, moveColumn, moveRow, pasteRange, push, redo, removeColumn, removeRow, setCell, TYPE_LABELS, typeLabel, undo, type Column, type ColumnType, type Contenido, type Document, type Row } from './model';
 import { evaluarCeldaColor, evaluarFilaColor, _tiCellCompareValue } from './reglas';
 import { colorStyle, safeHex, safeUrl } from './safety';
@@ -10,8 +11,8 @@ import { Autosave, type SaveStatus } from './autosave';
 import { demoContenido } from './demo';
 import './tablas.css';
 
-interface Props { id: string; demo: boolean; canWrite: boolean; registerGuard: (guard: (() => Promise<boolean>) | null) => void }
-interface Loaded { doc: Document; estado: string | null }
+interface Props { id: string; demo: boolean; canWrite: boolean; role: string | null; userId: string; registerGuard: (guard: (() => Promise<boolean>) | null) => void }
+interface Loaded { doc: Document; estado: string | null; metadata?: DocumentRow }
 const makeId = () => crypto.randomUUID();
 const rowKey = (row: Row) => row.id;
 
@@ -21,10 +22,10 @@ export function EditorTabla(props: Props) {
   useEffect(() => {
     let active = true;
     if (demo) { setLoaded({ doc: { titulo: 'Revisión de equipos', contenido: demoContenido(new URLSearchParams(location.search).get('rows') === '2000' ? 2000 : 12) }, estado: 'borrador' }); return; }
-    sb.from('tablas_interactivas').select('titulo,estado,contenido').eq('id', id).single().then(({ data, error }) => {
+    sb.from('tablas_interactivas').select('id,titulo,estado,contenido,updated_at,user_id,created_by').eq('id', id).single().then(({ data, error }) => {
       if (!active) return;
       if (error || !data) { setError('No se pudo abrir la tabla. Comprueba la conexión y vuelve a intentarlo.'); return; }
-      try { setLoaded({ doc: { titulo: data.titulo ?? '', contenido: loadContenido(data.contenido) }, estado: data.estado }); }
+      try { setLoaded({ doc: { titulo: data.titulo ?? '', contenido: loadContenido(data.contenido) }, estado: data.estado, metadata: data }); }
       catch (err) { setError(err instanceof Error ? err.message : 'Formato no compatible.'); }
     });
     return () => { active = false; };
@@ -34,18 +35,22 @@ export function EditorTabla(props: Props) {
   return <LoadedEditor {...props} loaded={loaded} />;
 }
 
-function LoadedEditor({ id, demo, canWrite, registerGuard, loaded }: Props & { loaded: Loaded }) {
+function LoadedEditor({ id, demo, canWrite: roleCanWrite, role, userId, registerGuard, loaded }: Props & { loaded: Loaded }) {
+  const [metadata, setMetadata] = useState<DocumentRow>(() => loaded.metadata ?? { id, titulo: loaded.doc.titulo, estado: loaded.estado, updated_at: null });
+  const canWrite = roleCanWrite && metadata.estado !== 'papelera' && (demo || canManage(role, userId, metadata));
   const [h, setHistory] = useState(() => history(loaded.doc));
   const historyRef = useRef(h), allowed = useRef(canWrite), mounted = useRef(true);
   const [status, setStatus] = useState<SaveStatus>('idle');
   const [position, setPosition] = useState({ rowIdx: -1, idx: -1 });
   const [newType, setNewType] = useState<ColumnType>('texto');
   const [savingBack, setSavingBack] = useState(false);
+  const [saveError, setSaveError] = useState('');
   const [autosave] = useState(() => new Autosave(loaded.doc.titulo, async payload => {
     if (demo) return;
     // Escritura aditiva: nunca estado, color, autor ni otras columnas de la tabla.
-    const { error } = await sb.from('tablas_interactivas').update(payload).eq('id', id);
-    if (error) throw error;
+    const { error } = await sb.from('tablas_interactivas').update({ contenido: payload.contenido, updated_at: payload.updated_at }).eq('id', id);
+    if (error) { setSaveError(documentError(error, 'guardar la tabla')); throw error; }
+    setSaveError('');
   }, () => allowed.current, next => { if (mounted.current) setStatus(next); }));
   useLayoutEffect(() => { allowed.current = canWrite; }, [canWrite]);
   useEffect(() => {
@@ -99,7 +104,6 @@ function LoadedEditor({ id, demo, canWrite, registerGuard, loaded }: Props & { l
     renderEditCell: p => <CellEditor {...p} col={col} />,
   })), [contenido, canWrite, edit]);
 
-  const st = estadoInfo(loaded.estado);
   const statusText = { idle: 'Sin cambios', pending: 'Cambios sin guardar…', saving: 'Guardando…', saved: demo ? 'Guardado en la demo (sin conexión)' : 'Guardado', error: 'No se pudo guardar. Conservamos los cambios en esta pantalla.' }[status];
   return <main className="main ti-main" onKeyDown={e => {
     if (!canWrite || !(e.ctrlKey || e.metaKey) || e.altKey || (e.target instanceof Element && e.target.closest('input,textarea,select,[contenteditable="true"]'))) return;
@@ -107,12 +111,20 @@ function LoadedEditor({ id, demo, canWrite, registerGuard, loaded }: Props & { l
     if (key === 'z' || key === 'y') { e.preventDefault(); apply(d => d, key === 'y' || e.shiftKey ? 'redo' : 'undo'); }
   }}>
     <header className="bar">
-      <div className="editor-head"><button className="btn ghost" disabled={savingBack} onClick={async () => { setSavingBack(true); const ok = await autosave.settle(); setSavingBack(false); if (ok) location.hash = 'tablas'; }}>Tablas</button><h1>{doc.titulo || 'Sin título'}</h1><span className={`pill ${st.tono}`}>{st.label}</span></div>
-      <div className="row"><p className={`save-status s-${status}`} role="status">{canWrite ? statusText : 'Solo lectura: tu rol no permite editar.'}</p>{status === 'error' && canWrite && <button className="btn ghost" onClick={() => void autosave.flush()}>Reintentar guardado</button>}</div>
+      <div className="editor-head"><button className="btn ghost" disabled={savingBack} onClick={async () => { setSavingBack(true); const ok = await autosave.settle(); setSavingBack(false); if (ok) location.hash = 'tablas'; }}>Tablas</button><DocumentHeader kind="tablas_interactivas" row={metadata} role={role} userId={userId} canWrite={roleCanWrite} demo={demo} beforeMutation={() => autosave.settle()} onRefresh={row => {
+        setMetadata(row);
+        const title = row.titulo ?? '';
+        // El título se confirma por separado; no entra en el historial del contenido.
+        autosave.setSavedTitle(title);
+        const current = historyRef.current;
+        const next = { past: current.past.map(d => ({ ...d, titulo: title })), present: { ...current.present, titulo: title }, future: current.future.map(d => ({ ...d, titulo: title })) };
+        historyRef.current = next; setHistory(next);
+      }} /></div>
+      <div className="row"><p className={`save-status s-${status}`} role="status">{canWrite ? statusText : metadata.estado === 'papelera' ? 'En la papelera: restaura la tabla para editar.' : 'Solo lectura: tu rol no permite editar.'}</p>{status === 'error' && canWrite && <button className="btn ghost" onClick={() => void autosave.flush()}>Reintentar guardado</button>}</div>
     </header>
+    {saveError && <p className="form-error" role="alert">{saveError}</p>}
     {demo && <p className="ti-demo">Demostración local · URL y color maliciosos en la primera fila y cabecera. <a href="?demo&rows=2000#tabla-demo">Probar 2000 filas</a></p>}
     <div className="ti-toolbar" role="group" aria-label="Edición de tabla">
-      <label>Título <input aria-label="Título de la tabla" value={doc.titulo} readOnly={!canWrite} onChange={e => apply(d => ({ ...d, titulo: e.target.value }))} /></label>
       <button className="btn ghost" disabled={!canWrite || !h.past.length} onClick={() => apply(d => d, 'undo')}>Deshacer</button>
       <button className="btn ghost" disabled={!canWrite || !h.future.length} onClick={() => apply(d => d, 'redo')}>Rehacer</button>
       <button className="btn" disabled={!canWrite} onClick={() => edit(c => addRow(c, makeId()))}>Añadir fila</button>
