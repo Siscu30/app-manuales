@@ -2,6 +2,8 @@ import { BlockNoteSchema, defaultBlockSpecs, defaultStyleSpecs, insertOrUpdateBl
 import { createReactBlockSpec, createReactStyleSpec } from '@blocknote/react';
 import type { DefaultReactSuggestionItem } from '@blocknote/react';
 import { validHexColor } from './richtext';
+import { LegadoEditor } from './LegadoEditor';
+import { LEGACY_LABELS, newLegacyBlock, patchLegacyBlock, type EditableLegacyType } from './legacyBlocks';
 
 // Bloques propios del editor nuevo. Todo el texto se pinta como texto (React escapa): ningún
 // valor de la base de datos se inserta como HTML.
@@ -49,40 +51,20 @@ export const Alerta = createReactBlockSpec(
   },
 );
 
-const LEGADO_LABEL: Record<string, string> = {
-  imagen: 'Imagen', tabla: 'Tabla', lista: 'Lista', separador: 'Separador', video: 'Vídeo', enlace: 'Enlace',
-  flujos: 'Flujo de decisiones', codigo: 'Código', icono: 'Icono', pagina: 'Página',
-};
-
-function resumenLegado(tipo: string, legacy: string): string {
-  try {
-    const b = JSON.parse(legacy) as Record<string, unknown>;
-    const pick = (k: string) => (typeof b[k] === 'string' ? (b[k] as string) : '');
-    if (tipo === 'pagina') return pick('nombre') || pick('titulo');
-    if (tipo === 'tabla' && Array.isArray(b.filas)) return `${(b.columnas as unknown[] | undefined)?.length ?? 0} columnas, ${b.filas.length} filas`;
-    if (tipo === 'lista' && Array.isArray(b.items)) return `${b.items.length} elementos`;
-    if (tipo === 'flujos' && Array.isArray(b.filas)) return `${b.filas.length} condiciones`;
-    return pick('caption') || pick('titulo') || pick('url') || pick('label') || pick('language');
-  } catch { return ''; }
-}
-
-// Bloques de la app actual que este editor aún no edita: se conservan intactos y se pueden mover.
+// props.legacy remains the sole source of truth for structured legacy blocks.
 export const Legado = createReactBlockSpec(
   { type: 'legado', propSchema: { tipo: { default: '' }, legacy: { default: '' } }, content: 'none' },
   {
-    render: ({ block }) => {
-      const tipo = block.props.tipo;
-      const res = resumenLegado(tipo, block.props.legacy);
-      return tipo === 'pagina'
-        ? <div className="bk-pagina"><span>Página</span><strong>{res || 'Sin nombre'}</strong></div>
-        : (
-          <div className="bk-legado" title="Este bloque se edita todavía en la app actual">
-            <strong>{LEGADO_LABEL[tipo] ?? tipo}</strong>
-            {res && <span>{res}</span>}
-            <small>Se conserva tal cual. Puedes moverlo; se edita en la app actual.</small>
-          </div>
-        );
-    },
+    render: ({ block, editor }) => <LegadoEditor
+      legacy={block.props.legacy} blockId={block.id} editable={editor.isEditable && block.props.tipo !== 'pagina'}
+      onChange={changes => {
+        // Read the latest block: an upload can finish after other fields have changed.
+        const latest = editor.getBlock(block.id);
+        if (!editor.isEditable || latest?.type !== 'legado' || latest.props.tipo === 'pagina') return;
+        const legacy = patchLegacyBlock(latest.props.legacy, changes);
+        if (legacy !== latest.props.legacy) editor.updateBlock(latest, { props: { legacy } });
+      }}
+    />,
   },
 );
 
@@ -127,5 +109,12 @@ export function customSlashItems(editor: ManualEditor): DefaultReactSuggestionIt
       icon: <span className="slash-ico">!</span>,
       onItemClick: () => insertOrUpdateBlockForSlashMenu(editor, { type: 'alerta', props: { tipo: 'advertencia' } }),
     },
+    ...(Object.keys(LEGACY_LABELS) as EditableLegacyType[]).map(tipo => ({
+      title: LEGACY_LABELS[tipo], subtext: `Insertar ${LEGACY_LABELS[tipo].toLowerCase()}`, aliases: [tipo], group: 'Manual',
+      icon: <span className="slash-ico" aria-hidden="true">+</span>,
+      onItemClick: () => {
+        if (editor.isEditable) insertOrUpdateBlockForSlashMenu(editor, newLegacyBlock(tipo, editor.document.length));
+      },
+    })),
   ];
 }

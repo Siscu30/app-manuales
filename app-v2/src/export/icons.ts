@@ -123,6 +123,8 @@ const paths: Record<string, string> = {
   "headphones": "<path d=\"M3 18v-6a9 9 0 0 1 18 0v6\"/><path d=\"M21 19a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3zM3 19a2 2 0 0 0 2 2h1a2 2 0 0 0 2-2v-3a2 2 0 0 0-2-2H3z\"/>"
 };
 
+export const iconKeys: readonly string[] = Object.keys(paths);
+
 export function renderIcon(key: unknown, size: unknown = 48, value: unknown = "#2563eb", background = "#ffffff"): string {
   const path = Object.prototype.hasOwnProperty.call(paths, text(key)) ? paths[text(key)] : undefined;
   if (!path) return "<span aria-hidden=\"true\">?</span>";

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { filterSuggestionItems } from '@blocknote/core';
 import { es } from '@blocknote/core/locales';
-import { SuggestionMenuController, getDefaultReactSlashMenuItems, useCreateBlockNote } from '@blocknote/react';
+import { SuggestionMenuController, useCreateBlockNote } from '@blocknote/react';
 import { BlockNoteView } from '@blocknote/mantine';
 import '@blocknote/core/fonts/inter.css';
 import '@blocknote/mantine/style.css';
@@ -10,8 +10,11 @@ import { canManage, type DocumentRow } from '../lib/documentos';
 import { DocumentHeader } from '../components/DocumentHeader';
 import { isContenidoV2, legacyToV2, v2ToLegacy, type ContenidoV2, type V2Block } from './convert';
 import { exportManual } from '../export';
-import { customSlashItems, schema, type ManualEditor } from './schema';
+import { schema, type ManualEditor } from './schema';
+import { manualSlashItems } from './slashMenu';
 import { DEMO_MANUAL } from './demo';
+import { createImageStorage } from './imageStorage';
+import { LegacyMediaContext } from './legacyMedia';
 
 interface Props { id: string; demo: boolean; canWrite: boolean; role: string | null; userId: string; mode: 'light' | 'dark'; onBack: () => void }
 interface Loaded { titulo: string; empresa?: string; color?: string; estado: string | null; doc: ContenidoV2; fromV2: boolean; metadata?: DocumentRow }
@@ -48,6 +51,7 @@ function EditorCargado({ id, demo, canWrite: roleCanWrite, role, userId, mode, o
     dictionary: es,
     initialContent: loaded.doc.blocks.length ? (loaded.doc.blocks as never) : undefined,
   }) as ManualEditor;
+  const media = useMemo(() => ({ storage: createImageStorage(sb), userId, manualId: id, canWrite: canWrite && !demo }), [userId, id, canWrite, demo]);
 
   const [save, setSave] = useState<SaveState>('idle');
   const [exporting, setExporting] = useState(false);
@@ -117,12 +121,14 @@ function EditorCargado({ id, demo, canWrite: roleCanWrite, role, userId, mode, o
         {exportStatus && <p className="save-status" role="status" aria-live="polite">{exportStatus}</p>}
       </header>
       <div className="doc-sheet">
-        <BlockNoteView editor={editor} editable={canWrite} theme={mode} onChange={onChange} slashMenu={false} className="bn-manual">
-          <SuggestionMenuController
-            triggerCharacter="/"
-            getItems={async (q) => filterSuggestionItems([...customSlashItems(editor), ...getDefaultReactSlashMenuItems(editor)], q)}
-          />
-        </BlockNoteView>
+        <LegacyMediaContext.Provider value={media}>
+          <BlockNoteView editor={editor} editable={canWrite} theme={mode} onChange={onChange} slashMenu={false} className="bn-manual">
+            <SuggestionMenuController
+              triggerCharacter="/"
+              getItems={async (q) => filterSuggestionItems(manualSlashItems(editor), q)}
+            />
+          </BlockNoteView>
+        </LegacyMediaContext.Provider>
       </div>
     </main>
   );

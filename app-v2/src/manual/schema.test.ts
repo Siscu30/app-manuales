@@ -2,7 +2,8 @@
 import { BlockNoteEditor, type PartialBlock } from '@blocknote/core';
 import { afterEach, beforeEach, expect, test } from 'vitest';
 import { legacyToV2, v2ToLegacy, type LegacyBlock, type V2Block } from './convert';
-import { schema, type ManualEditor } from './schema';
+import { customSlashItems, schema, type ManualEditor } from './schema';
+import { LEGACY_LABELS, newLegacyBlock, patchLegacyBlock, type EditableLegacyType } from './legacyBlocks';
 
 type EditorBlock = PartialBlock<typeof schema.blockSchema, typeof schema.inlineContentSchema, typeof schema.styleSchema>;
 
@@ -72,4 +73,36 @@ test('paragraphs and headings retain HTML parsing and clipboard serialization', 
   expect(externalHTML.querySelector('p')?.textContent).toBe('Usa guantes');
   expect(externalHTML.querySelector('h2')?.textContent).toBe('Montaje seguro');
   expect(externalHTML.querySelector('h3')?.textContent).toBe('Herramientas');
+});
+
+const structuredTypes = Object.keys(LEGACY_LABELS) as EditableLegacyType[];
+
+test('all structured legacy blocks survive BlockNote without changing serialized bytes', () => {
+  const blocks = structuredTypes.map(type => ({ ...JSON.parse(String(newLegacyBlock(type, 4).props.legacy)), extra: { unknown: [1, 'a'] } })) as LegacyBlock[];
+  const converted = legacyToV2(blocks);
+  editor.replaceBlocks(editor.document, converted.blocks as EditorBlock[]);
+  expect(JSON.stringify(v2ToLegacy({ ...converted, blocks: editor.document as unknown as V2Block[] }))).toBe(JSON.stringify(blocks));
+  const target = editor.document.find(block => block.type === 'legado' && block.props.tipo === 'codigo')!;
+  if (target.type !== 'legado') throw new Error('Missing legacy code block');
+  const legacy = patchLegacyBlock(target.props.legacy, { code: '  echo hi\n\n' });
+  editor.updateBlock(target, { props: { legacy } });
+  const output = v2ToLegacy({ ...converted, blocks: editor.document as unknown as V2Block[] }) as LegacyBlock[];
+  expect(output).toEqual(blocks.map(block => block.type === 'codigo' ? { ...block, code: '  echo hi\n\n' } : block));
+});
+
+test.each(structuredTypes)('slash menu inserts %s as legacy-compatible JSON', type => {
+  const item = customSlashItems(editor).find(item => item.title === LEGACY_LABELS[type]);
+  expect(item).toBeDefined();
+  item!.onItemClick();
+  const inserted = editor.document.find(block => block.type === 'legado');
+  expect(inserted?.props.tipo).toBe(type);
+  expect(JSON.parse(inserted!.props.legacy)).toMatchObject({ type, id: expect.any(String), order: expect.any(Number) });
+  expect(customSlashItems(editor).some(item => item.title === 'Página')).toBe(false);
+});
+
+test('read-only editor cannot insert structured blocks from slash menu', () => {
+  editor.isEditable = false;
+  const before = editor.document;
+  customSlashItems(editor).find(item => item.title === 'Imagen')!.onItemClick();
+  expect(editor.document).toEqual(before);
 });
