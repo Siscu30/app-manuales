@@ -3,6 +3,9 @@ import { estadoInfo } from './estado';
 
 test('estadoInfo traduce los estados conocidos', () => {
   expect(estadoInfo('en_revision')).toEqual({ tono: 'warn', label: 'En revisión' });
+  expect(estadoInfo('rechazado').label).toBe('Rechazado');
+  expect(estadoInfo('papelera').label).toBe('Papelera');
+  expect(estadoInfo('plantilla').label).toBe('Plantilla');
   expect(estadoInfo(null).label).toBe('Borrador');
 });
 

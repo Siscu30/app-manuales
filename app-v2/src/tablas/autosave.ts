@@ -12,6 +12,7 @@ export class Autosave {
   private revision = 0;
   constructor(title: string, private write: Writer, private allowed: () => boolean, private status: (s: SaveStatus) => void) { this.savedTitle = title; }
   get dirty() { return !!this.pending || this.running > 0; }
+  setSavedTitle(title: string) { this.savedTitle = title; }
   change(doc: Document) {
     if (!this.allowed()) return;
     this.pending = doc; this.revision++; this.status('pending');
