@@ -5,8 +5,8 @@
 // Cada bloque v2 nacido de uno antiguo guarda el original en props.legacy (JSON). Al volver,
 // si el texto no ha cambiado se restaura el original tal cual (con su HTML, colores e iconos);
 // si ha cambiado, se actualiza solo ese campo con HTML enriquecido seguro.
-// Los tipos que el editor nuevo aún no edita (imagen, vídeo, enlace, flujos, código, icono, tabla,
-// lista, separador) viajan intactos en un bloque «legado» de solo lectura.
+// Los bloques estructurados (imagen, vídeo, enlace, flujos, código, icono, tabla, lista,
+// separador) se editan conservando su objeto original en props.legacy.
 
 import { htmlToInline, inlineToHtml, type RichInline } from './richtext';
 
@@ -78,7 +78,19 @@ function parseLegacy(v: unknown): LegacyBlock | null {
 let _seq = 0;
 const newId = () => (globalThis.crypto?.randomUUID ? globalThis.crypto.randomUUID() : `v2-${Date.now().toString(36)}-${_seq++}`);
 
-/** Bloque v2 → bloque antiguo. Devuelve null para tipos que la app antigua no conoce. */
+/** Extract text from pasted native inline, code and table content without interpreting HTML. */
+function pastedText(value: unknown): string {
+  if (typeof value === 'string') return value;
+  if (Array.isArray(value)) return value.map(pastedText).join('');
+  if (!value || typeof value !== 'object') return '';
+  const node = value as Record<string, unknown>;
+  if (typeof node.text === 'string') return node.text;
+  if (Array.isArray(node.rows)) return node.rows.map(pastedText).join('\n');
+  if (Array.isArray(node.cells)) return node.cells.map(pastedText).join('\t');
+  return pastedText(node.content);
+}
+
+/** Bloque v2 → bloque antiguo. Unsupported pasted blocks become plain-text paragraphs. */
 export function v2BlockToLegacy(b: V2Block): LegacyBlock | null {
   const orig = parseLegacy(b.props?.legacy);
   if (b.type === 'legado') return orig;
@@ -90,7 +102,10 @@ export function v2BlockToLegacy(b: V2Block): LegacyBlock | null {
     return null;
   };
   const type = orig?.type && TEXT_FIELD[orig.type] && orig.type === typeFor() ? orig.type : typeFor();
-  if (!type) return null;
+  if (!type) {
+    const text = [pastedText(b.content), ...['caption', 'name', 'url'].map(key => typeof b.props?.[key] === 'string' ? String(b.props[key]) : '')].filter(Boolean).join('\n');
+    return { id: b.id || newId(), type: 'texto', html: escapeHtml(text).replace(/\n/g, '<br>') };
+  }
 
   const out: LegacyBlock = orig && orig.type === type ? { ...orig } : { id: newId(), type };
   const field = TEXT_FIELD[type];

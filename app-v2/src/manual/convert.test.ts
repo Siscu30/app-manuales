@@ -80,8 +80,20 @@ describe('ediciones', () => {
     const out = v2ToLegacy(doc as never) as LegacyBlock[];
     expect(out.map((b) => [b.type, b.html ?? b.texto])).toEqual([['texto', '<b>Ver </b><a href="https://x">manual</a>'], ['alerta', 'Ojo']]);
   });
-  test('tipos que la app antigua no conoce se descartan al volver', () => {
-    expect(v2BlockToLegacy({ type: 'checkListItem', props: {}, content: [] })).toBeNull();
+  test.each(['checkListItem', 'bulletListItem', 'numberedListItem', 'quote', 'toggleListItem', 'codeBlock'])('native %s keeps pasted text when exporting', type => {
+    expect(v2BlockToLegacy({ id: 'pasted', type, props: {}, content: [{ type: 'text', text: 'Keep <script>\n  whitespace', styles: {} }] }))
+      .toEqual({ id: 'pasted', type: 'texto', html: 'Keep &lt;script&gt;<br>  whitespace' });
+  });
+  test('native tables, nested lists and media captions survive legacy export', () => {
+    const doc = { version: 1 as const, extras: {}, paged: false, blocks: [
+      { type: 'table', props: {}, content: { type: 'tableContent', rows: [{ cells: [[{ type: 'text', text: 'A', styles: {} }], { type: 'tableCell', content: [{ type: 'text', text: 'B', styles: {} }] }] }, { cells: ['C', 'D'] }] } },
+      { type: 'bulletListItem', props: {}, content: [{ type: 'link', href: 'https://example.com', content: [{ type: 'text', text: 'Parent', styles: {} }] }], children: [{ type: 'quote', props: {}, content: [{ type: 'text', text: 'Child', styles: {} }] }] },
+      { type: 'audio', props: { caption: 'Listen', name: 'Audio file', url: 'https://example.com/audio.mp3' } },
+    ] };
+    const before = JSON.stringify(doc);
+    const result = v2ToLegacy(doc as never) as LegacyBlock[];
+    expect(result.map(block => block.html)).toEqual(['A\tB<br>C\tD', 'Parent', 'Child', 'Listen<br>Audio file<br>https://example.com/audio.mp3']);
+    expect(JSON.stringify(doc)).toBe(before);
   });
 });
 
