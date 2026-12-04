@@ -1,5 +1,5 @@
 # Evita que Supabase pause el proyecto por inactividad (plan gratuito: ~7 días sin uso).
-# Hace una consulta de solo lectura cada 3 días. Si falla (proyecto ya pausado o caído),
+# Hace una consulta de solo lectura cada día. Si falla (proyecto ya pausado o caído),
 # el job termina en error y GitHub avisa por email al propietario del repositorio.
 #
 # Nota: GitHub desactiva los workflows programados de repos públicos tras 60 días sin
@@ -8,7 +8,7 @@ name: Supabase keep-alive
 
 on:
   schedule:
-    - cron: '17 6 */3 * *'
+    - cron: '17 6 * * *'
   workflow_dispatch:
 
 permissions:
