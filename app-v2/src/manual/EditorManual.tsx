@@ -7,12 +7,13 @@ import '@blocknote/core/fonts/inter.css';
 import '@blocknote/mantine/style.css';
 import { sb } from '../lib/supabase';
 import { estadoInfo } from '../lib/estado';
-import { isContenidoV2, legacyToV2, type ContenidoV2, type V2Block } from './convert';
+import { isContenidoV2, legacyToV2, v2ToLegacy, type ContenidoV2, type V2Block } from './convert';
+import { exportManual } from '../export';
 import { customSlashItems, schema, type ManualEditor } from './schema';
 import { DEMO_MANUAL } from './demo';
 
 interface Props { id: string; demo: boolean; canWrite: boolean; mode: 'light' | 'dark'; onBack: () => void }
-interface Loaded { titulo: string; estado: string | null; doc: ContenidoV2; fromV2: boolean }
+interface Loaded { titulo: string; empresa?: string; color?: string; estado: string | null; doc: ContenidoV2; fromV2: boolean }
 
 type SaveState = 'idle' | 'pending' | 'saving' | 'saved' | 'error';
 
@@ -22,11 +23,11 @@ export function EditorManual({ id, demo, canWrite, mode, onBack }: Props) {
 
   useEffect(() => {
     if (demo) { setLoaded({ titulo: 'Central AX PRO: instalación', estado: 'publicado', doc: legacyToV2(DEMO_MANUAL), fromV2: false }); return; }
-    sb.from('manuales').select('titulo,estado,contenido,contenido_v2').eq('id', id).single().then(({ data, error }) => {
+    sb.from('manuales').select('titulo,empresa,color,estado,contenido,contenido_v2').eq('id', id).single().then(({ data, error }) => {
       if (error || !data) { setError('No se pudo abrir el manual. Comprueba la conexión y vuelve a intentarlo.'); return; }
       const fromV2 = isContenidoV2(data.contenido_v2);
       // Si no hay versión nueva, se convierte el contenido antiguo SIN modificarlo en la base de datos.
-      setLoaded({ titulo: data.titulo ?? 'Sin título', estado: data.estado, doc: fromV2 ? data.contenido_v2 : legacyToV2(data.contenido), fromV2 });
+      setLoaded({ titulo: data.titulo ?? 'Sin título', empresa: data.empresa, color: data.color, estado: data.estado, doc: fromV2 ? data.contenido_v2 : legacyToV2(data.contenido), fromV2 });
     });
   }, [id, demo]);
 
@@ -43,6 +44,8 @@ function EditorCargado({ id, demo, canWrite, mode, onBack, loaded }: Props & { l
   }) as ManualEditor;
 
   const [save, setSave] = useState<SaveState>('idle');
+  const [exporting, setExporting] = useState(false);
+  const [exportStatus, setExportStatus] = useState('');
   const [savedAt, setSavedAt] = useState<Date | null>(null);
   const timer = useRef<number | undefined>(undefined);
   const chain = useRef<Promise<void>>(Promise.resolve()); // guardados en serie: nunca dos a la vez
@@ -73,6 +76,19 @@ function EditorCargado({ id, demo, canWrite, mode, onBack, loaded }: Props & { l
     timer.current = window.setTimeout(() => { timer.current = undefined; persist(); }, 1200);
   }
 
+  async function onExport(format: 'html' | 'pdf') {
+    if (exporting) return;
+    setExporting(true);
+    setExportStatus(format === 'pdf' ? 'Preparando PDF…' : 'Preparando HTML…');
+    try {
+      const contenido = v2ToLegacy({ ...loaded.doc, blocks: editor.document as unknown as V2Block[] });
+      await exportManual(contenido, { titulo: loaded.titulo, empresa: loaded.empresa, color: loaded.color }, format);
+      setExportStatus(format === 'pdf' ? 'Vista de impresión preparada. Selecciona Guardar como PDF.' : 'HTML descargado.');
+    } catch {
+      setExportStatus('No se pudo exportar el manual. Vuelve a intentarlo.');
+    } finally { setExporting(false); }
+  }
+
   const status = {
     idle: loaded.fromV2 ? 'Sin cambios' : 'Convertido desde la app actual. Se guardará como versión nueva al editar.',
     pending: 'Cambios sin guardar…',
@@ -89,7 +105,12 @@ function EditorCargado({ id, demo, canWrite, mode, onBack, loaded }: Props & { l
           <h1>{loaded.titulo}</h1>
           <span className={`pill ${st.tono}`}>{st.label}</span>
         </div>
+        <div className="row" aria-label="Exportar manual" aria-busy={exporting}>
+          <button className="btn ghost" disabled={exporting} onClick={() => void onExport('html')}>Exportar HTML</button>
+          <button className="btn ghost" disabled={exporting} onClick={() => void onExport('pdf')}>Exportar PDF</button>
+        </div>
         <p className={`save-status s-${save}`} role="status" aria-live="polite">{canWrite ? status : 'Solo lectura: tu rol no permite editar.'}</p>
+        {exportStatus && <p className="save-status" role="status" aria-live="polite">{exportStatus}</p>}
       </header>
       <div className="doc-sheet">
         <BlockNoteView editor={editor} editable={canWrite} theme={mode} onChange={onChange} slashMenu={false} className="bn-manual">
